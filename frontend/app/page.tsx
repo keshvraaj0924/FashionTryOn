@@ -386,7 +386,7 @@ export default function Studio() {
               <span>{visible.length} items</span>
             </div>
             <div className="tabs">
-              {["All", "Jackets", "Tops", "Knitwear"].map((c) => (
+              {["All", ...new Set(items.map((x) => x.category))].map((c) => (
                 <button
                   key={c}
                   aria-pressed={category === c}

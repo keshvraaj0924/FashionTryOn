@@ -1,7 +1,9 @@
 "use client";
+import Editor from "./editor";
 import { useState } from "react";
 import { request, type Stats, type Garment } from "../api";
 export default function Admin() {
+  const [editing, edit] = useState<Garment | null | undefined>();
   const [token, key] = useState(""),
     [stats, setStats] = useState<Stats>(),
     [rows, setRows] = useState<Garment[]>([]),
@@ -32,10 +34,19 @@ export default function Admin() {
       <a href="/">← Back to studio</a>
       <h1>Retailer workspace</h1>
       <section>
-        {stats ? (
+        {stats && editing !== undefined ? (
+          <Editor
+            token={token}
+            item={editing ?? undefined}
+            close={(reload) => {
+              edit(undefined);
+              if (reload) void refresh();
+            }}
+          />
+        ) : stats ? (
           <>
             <div className="sectionTitle">
-              <h2>Catalog visibility</h2>
+              <h2>Garment catalog</h2>
               <button onClick={() => location.reload()}>Sign out</button>
             </div>
             <p>
@@ -45,10 +56,23 @@ export default function Admin() {
                 Refresh
               </button>
             </p>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => edit(null)}
+            >
+              New garment
+            </button>
+            <a href="/shop">View shop ↗</a>
             {rows.map((x) => (
               <div className="row" key={x.id}>
                 <img src={x.image} alt="" />
-                {x.name}
+                <span>
+                  {x.name} · ${(x.price / 100).toFixed(2)}
+                </span>
+                <button disabled={busy} onClick={() => edit(x)}>
+                  Edit
+                </button>
                 <button
                   disabled={busy}
                   aria-pressed={x.enabled}

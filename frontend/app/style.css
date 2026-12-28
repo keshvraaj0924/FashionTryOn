@@ -545,3 +545,47 @@ em svg {
     transform: none;
   }
 }
+.editor fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 16px 0;
+}
+.editor label {
+  display: block;
+}
+.editor select,
+.editor textarea {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #ccc;
+  margin: 12px 0;
+  font: inherit;
+}
+.admin section > a {
+  margin: 14px;
+}
+.admin .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.admin .row button:last-child {
+  margin-left: 0;
+}
+.admin .row span {
+  overflow-wrap: anywhere;
+}
+.tabs {
+  flex-wrap: wrap;
+}
+.top [data-meter] {
+  font-size: 11px;
+  padding: 7px 9px;
+}
+.top {
+  gap: 4px;
+}
+.top .circle {
+  flex-shrink: 0;
+}

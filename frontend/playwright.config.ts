@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 export default defineConfig({
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: "http://127.0.0.1:3100",
     launchOptions: {
       args: [
         "--use-fake-device-for-media-stream",
@@ -19,6 +19,7 @@ export default defineConfig({
       port: 8000,
       env: { ADMIN_TOKEN: "test-local-only", STUDIO_DB: ":memory:" },
     },
-    { command: "npm start -- -H 127.0.0.1", port: 3000 },
+    { command: "npm start -- -p 3100 -H 127.0.0.1", port: 3100 },
   ],
 });
+

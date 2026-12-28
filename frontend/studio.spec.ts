@@ -8,6 +8,7 @@ test("camera, switching and cleanup", async ({ page }) => {
   await page.waitForTimeout(700);
   await page.screenshot({ path: "test-results/studio.png" });
   await button("Start camera").click();
+  await expect(page.locator("[data-meter=rust]")).toBeVisible();
   await button("Try Violet Varsity").click();
   await button("Cloud Rib Tee").click();
   await button("Cherry Knit").click();
@@ -66,4 +67,49 @@ test("timeout, retry and expired access clear the preview", async ({
   await page.getByText("Cherry Knit").click();
   await expect(page.getByText("Session expired.")).toBeVisible();
   await expect(page.locator("video")).toBeHidden();
+});
+
+test("3D shop, bag, mobile and fitting handoff", async ({ page }) => {
+  await page.goto("/shop");
+  await expect(page.locator(".sculpt canvas")).toBeVisible();
+  await page.waitForTimeout(1100);
+  await page.screenshot({ path: "test-results/shop.png" });
+  await page.getByLabel("Next", { exact: true }).click();
+  await page.getByText("Add to bag").click();
+  await expect(page.getByText(/Subtotal/)).toContainText("$32.00");
+  await page.getByLabel("Close bag").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: "test-results/phone.png" });
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(390);
+  await page.getByText("Try on", { exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Cloud Rib Tee", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+test("dress lifecycle", async ({ page }) => {
+  await page.goto("/admin");
+  await page.getByLabel("Retailer token").fill("test-local-only");
+  await page.getByText("Sign in").click();
+  await page.getByText("New garment").click();
+  await page.locator("input[type=file]").setInputFiles("public/1.webp");
+  await page.getByLabel("Product name").fill("Garden dress");
+  await page.getByLabel("Price in USD").fill("47");
+  await page.getByText("Save garment").click();
+  await page
+    .locator(".row")
+    .filter({ hasText: "Garden dress" })
+    .getByText("Edit")
+    .click();
+  await page.getByLabel("Product name").fill("Tulip dress");
+  await page.getByText("Save garment").click();
+  await page
+    .locator(".row")
+    .filter({ hasText: "Tulip dress" })
+    .getByText("Edit")
+    .click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByText("Delete garment").click();
+  await expect(page.getByText("New garment")).toBeVisible();
+  await expect(page.locator(".row")).toHaveCount(8);
 });
