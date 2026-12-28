@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { gsap } from "gsap";
 import { request, errorText, type Garment, type Grant } from "./api";
+import { Meter } from "./meter";
 import { Overlay } from "./overlay";
 type Phase =
   | "idle"
@@ -57,8 +58,11 @@ export default function Studio() {
       setItems(rows);
       setLoading(rows.length ? "" : "No garments available.");
       if (!current.current) {
-        current.current = rows[0];
-        pick(rows[0]);
+        current.current =
+          rows.find(
+            (x) => x.id === new URLSearchParams(location.search).get("try"),
+          ) ?? rows[0];
+        pick(current.current);
       }
     } catch {
       setLoading("Catalog unavailable.");
@@ -233,6 +237,11 @@ export default function Studio() {
             FashionTryon
           </strong>
           <nav>
+            {!kiosk && (
+              <a href="/shop" style={{ padding: "8px 14px" }}>
+                Shop
+              </a>
+            )}
             {["Studio", "Saved"].map((label, i) => (
               <button
                 key={label}
@@ -285,6 +294,7 @@ export default function Studio() {
             <video ref={video} muted playsInline hidden={!live} />
             {phase === "result" && selected && <Overlay src={selected.image} />}
             <div className="top">
+              {live && video.current && <Meter video={video.current} />}
               <span>
                 <i />
                 {live ? "Live camera" : "Sample model"}
