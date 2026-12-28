@@ -1,9 +1,11 @@
 """Versioned HTTP transport for the FashionTryon laptop simulator."""
 
 import asyncio
+import sqlite3
 from contextlib import asynccontextmanager, suppress
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, Header, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 import commerce
+from guards import BodyLimit, Window
 from studio import (
     Garment,
     Product,
@@ -54,6 +57,11 @@ async def sweep_sessions(studio: Studio):
 async def lifespan(app: FastAPI):
     studio = Studio(app.state.settings)
     app.state.studio = studio
+    app.state.providers = httpx.AsyncClient(
+        timeout=5,
+        trust_env=False,
+        limits=httpx.Limits(max_connections=6, max_keepalive_connections=3),
+    )
     worker = asyncio.create_task(sweep_sessions(studio))
     try:
         yield
@@ -61,6 +69,7 @@ async def lifespan(app: FastAPI):
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker
+        await app.state.providers.aclose()
         studio.close()
 
 
@@ -72,10 +81,16 @@ def create_app(cfg: Settings) -> FastAPI:
         docs_url=None,
         redoc_url=None,
         responses={
-            code: {"model": Error} for code in (401, 403, 404, 409, 422, 502, 503, 504)
+            code: {"model": Error}
+            for code in (401, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504)
         },
     )
     api.state.settings = cfg
+    api.add_middleware(BodyLimit)
+    failures = {name: Window(10) for name in ("default", "second")}
+    drafts = Window(12)
+    checkouts = Window(30)
+
     api.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
@@ -85,7 +100,22 @@ def create_app(cfg: Settings) -> FastAPI:
 
     @api.middleware("http")
     async def no_cache(request: Request, call_next):
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except sqlite3.Error:
+            response = JSONResponse(
+                {"detail": "Catalog temporarily unavailable."}, status_code=503
+            )
+        except Exception as exc:  # noqa: BLE001 - final HTTP boundary, suppress sensitive details
+            import logging
+
+            logging.getLogger("uvicorn.error").error(
+                "Request failed (%s)", type(exc).__name__
+            )
+            response = JSONResponse(
+                {"detail": "Something went wrong. Please retry."}, status_code=500
+            )
+        response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -98,7 +128,15 @@ def create_app(cfg: Settings) -> FastAPI:
         return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
     async def retailer(token: Token, tenant: Tenant = "default") -> str:
-        api.state.studio.check_admin(tenant, token)
+        try:
+            attempts = failures.get(tenant)
+            if attempts:
+                attempts.check(consume=False)
+            api.state.studio.check_admin(tenant, token)
+        except StudioError:
+            if attempts:
+                attempts.check()
+            raise
         return tenant
 
     @api.get("/api/v1/catalog")
@@ -150,7 +188,8 @@ def create_app(cfg: Settings) -> FastAPI:
     async def draft(
         info: commerce.CopyInput, tenant: str = Depends(retailer)
     ) -> dict[str, str]:
-        return await commerce.draft(info)
+        drafts.check()
+        return await commerce.draft(api.state.providers, info)
 
     @api.get("/api/v1/shop")
     async def shop() -> dict[str, bool]:
@@ -158,11 +197,13 @@ def create_app(cfg: Settings) -> FastAPI:
 
     @api.post("/api/v1/checkout")
     async def checkout(bag: commerce.Basket) -> dict[str, str]:
+        checkouts.check()
         return await commerce.checkout(
+            api.state.providers,
             [
                 (api.state.studio.garment("default", line.id), line.quantity)
                 for line in bag.lines
-            ]
+            ],
         )
 
     return api

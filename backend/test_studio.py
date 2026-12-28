@@ -211,7 +211,7 @@ async def test_product_lifecycle_and_adapters(monkeypatch, tmp_path):
         monkeypatch.setenv("SHOPIFY_STOREFRONT_TOKEN", "test")
         monkeypatch.setenv("NVIDIA_API_KEY", "test")
 
-        async def mock(url, headers, payload):
+        async def mock(provider, url, headers, payload):
             if "nvidia" in url:
                 assert "image" not in str(payload)
                 return {"choices": [{"message": {"content": "A new look."}}]}
@@ -246,3 +246,71 @@ async def test_product_lifecycle_and_adapters(monkeypatch, tmp_path):
         assert (await client.post("/checkout", json=bag)).status_code == 404
     async with running(db) as (client, _):
         assert len((await client.get("/catalog")).json()) == 8
+
+
+async def test_limits_and_privacy():
+    async with running() as (client, _):
+        large = await client.post("/select", content=b"x" * 17000)
+        assert large.status_code == 413
+        for _ in range(10):
+            assert (
+                await client.get("/admin/catalog", headers=headers("bad"))
+            ).status_code == 403
+        assert (
+            await client.get("/admin/catalog", headers=headers("bad"))
+        ).status_code == 429
+        assert (
+            await client.get("/admin/catalog", headers=headers("retailer-b", "second"))
+        ).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [(401, 503), (429, 429), (500, 502), (200, 502), (0, 504)]
+)
+async def test_provider_errors(monkeypatch, status, expected):
+    import commerce
+    from studio import StudioError
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "test-private")
+
+    def respond(request):
+        if not status:
+            raise httpx.ReadTimeout("private text")
+        return httpx.Response(status, text="private text")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(StudioError) as caught:
+            await commerce.draft(
+                client, commerce.CopyInput(name="Rose", category="Dresses")
+            )
+        assert caught.value.status == expected
+        assert "private" not in caught.value.detail
+
+
+async def test_checkout_rejects_wrong_destination(monkeypatch):
+    import commerce
+    from studio import Product, StudioError
+
+    monkeypatch.setenv("SHOPIFY_DOMAIN", "demo.myshopify.com")
+    monkeypatch.setenv("SHOPIFY_STOREFRONT_TOKEN", "test")
+
+    async def wrong_host(*args):
+        return {
+            "data": {
+                "cartCreate": {
+                    "cart": {
+                        "checkoutUrl": "https://demo.myshopify.com.example.org",
+                        "totalQuantity": 1,
+                    },
+                    "userErrors": [],
+                }
+            }
+        }
+
+    monkeypatch.setattr(commerce, "send", wrong_host)
+    item = Product(
+        name="Coat", category="Jackets", price=5500, variant="55", image="/1.webp"
+    )
+    with pytest.raises(StudioError) as caught:
+        await commerce.checkout(None, [(item, 1)])
+    assert caught.value.status == 502
