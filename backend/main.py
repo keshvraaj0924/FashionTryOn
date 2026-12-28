@@ -1,0 +1,146 @@
+"""Versioned HTTP transport for the FashionTryon laptop simulator."""
+
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, Request, Security
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
+
+from studio import (
+    Garment,
+    Selection,
+    SessionGrant,
+    Settings,
+    Stats,
+    Studio,
+    StudioError,
+    Visibility,
+)
+
+
+class Error(BaseModel):
+    detail: str
+
+
+Tenant = Annotated[str, Header(alias="X-Store")]
+Auth = Annotated[
+    HTTPAuthorizationCredentials | None, Security(HTTPBearer(auto_error=False))
+]
+
+
+def bearer(auth: Auth) -> str:
+    if auth is None:
+        raise StudioError(401, "Bearer token required")
+    return auth.credentials
+
+
+Token = Annotated[str, Depends(bearer)]
+
+
+async def sweep_sessions(studio: Studio):
+    while True:
+        await asyncio.sleep(1)
+        studio.sweep()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    studio = Studio(app.state.settings)
+    app.state.studio = studio
+    worker = asyncio.create_task(sweep_sessions(studio))
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+        studio.close()
+
+
+def create_app(cfg: Settings) -> FastAPI:
+    api = FastAPI(
+        title="FashionTryon Simulator",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        responses={
+            code: {"model": Error} for code in (401, 403, 404, 409, 422, 502, 503, 504)
+        },
+    )
+    api.state.settings = cfg
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_methods=["GET", "POST", "DELETE", "PATCH"],
+        allow_headers=["Authorization", "Content-Type", "X-Store"],
+    )
+
+    @api.middleware("http")
+    async def no_cache(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @api.exception_handler(StudioError)
+    async def failure(request: Request, exc: StudioError):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid(request: Request, exc: RequestValidationError):
+        return JSONResponse({"detail": "Invalid request"}, status_code=422)
+
+    async def retailer(token: Token, tenant: Tenant = "default") -> str:
+        api.state.studio.check_admin(tenant, token)
+        return tenant
+
+    @api.get("/api/v1/catalog")
+    async def catalog(tenant: Tenant = "default") -> list[Garment]:
+        return api.state.studio.catalog(tenant)
+
+    @api.post("/api/v1/sessions")
+    async def begin(tenant: Tenant = "default") -> SessionGrant:
+        return api.state.studio.begin(tenant)
+
+    @api.post("/api/v1/select")
+    async def select(
+        selection: Selection, token: Token, tenant: Tenant = "default"
+    ) -> Selection:
+        return await api.state.studio.select(tenant, token, selection)
+
+    @api.delete("/api/v1/session", status_code=204)
+    async def end(token: Token, tenant: Tenant = "default"):
+        api.state.studio.authorize(tenant, token)
+        api.state.studio.stop(token)
+
+    @api.get("/api/v1/admin/catalog")
+    async def inventory(tenant: str = Depends(retailer)) -> list[Garment]:
+        return api.state.studio.catalog(tenant, True)
+
+    @api.patch("/api/v1/admin/catalog/{id}")
+    async def visibility(
+        id: str, change: Visibility, tenant: str = Depends(retailer)
+    ) -> Garment:
+        return api.state.studio.update(tenant, id, change.enabled)
+
+    @api.get("/api/v1/admin/stats")
+    async def stats(tenant: str = Depends(retailer)) -> Stats:
+        return api.state.studio.stats(tenant)
+
+    return api
+
+
+app = create_app(Settings.environment())
+
+if __name__ == "__main__":
+    import json
+    from pathlib import Path
+
+    Path("openapi.json").write_text(
+        json.dumps(app.openapi(), indent=2) + "\n", encoding="utf8", newline="\n"
+    )

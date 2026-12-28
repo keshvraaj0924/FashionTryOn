@@ -1,0 +1,185 @@
+import asyncio
+from contextlib import asynccontextmanager
+
+import httpx
+import pytest
+
+from main import create_app
+from studio import Phase, Settings
+
+pytestmark = pytest.mark.anyio
+PREFIX = "/api/v1"
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@asynccontextmanager
+async def running(database=":memory:", **kwargs):
+    app = create_app(
+        Settings(
+            database=database,
+            admin_token="retailer-a",
+            second_admin_token="retailer-b",
+            **kwargs,
+        )
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test" + PREFIX
+        ) as client,
+    ):
+        yield client, app.state.studio
+
+
+def headers(token: str, tenant: str = "default"):
+    return {"Authorization": "Bearer " + token, "X-Store": tenant}
+
+
+async def select(client, token, revision=1, garment="default-1", tenant="default"):
+    return await client.post(
+        "/select",
+        headers=headers(token, tenant),
+        json={"garment_id": garment, "revision": revision},
+    )
+
+
+async def test_lifecycle_and_capacity():
+    async with running(delay_ms=1, capacity=1) as (client, studio):
+        result = await client.post("/sessions")
+        grant = result.json()
+        token = grant["token"]
+        assert grant["expires_in"] == 600
+        assert result.headers["Cache-Control"] == "no-store"
+        assert (await client.post("/sessions")).status_code == 503
+        assert (
+            await client.post("/sessions", headers={"X-Store": "second"})
+        ).status_code == 200
+        assert (await select(client, token)).json() == {
+            "garment_id": "default-1",
+            "revision": 1,
+        }
+        assert (await select(client, token)).status_code == 409
+        assert (await select(client, token, 2, "default-4")).status_code == 200
+        assert (
+            await client.get("/admin/stats", headers=headers("retailer-a"))
+        ).json() == {"active": 1, "completed": 2}
+        assert (
+            await client.delete("/session", headers=headers(token))
+        ).status_code == 204
+        assert token not in studio.sessions
+        assert (await select(client, token, 3)).status_code == 401
+        assert (await client.post("/sessions")).status_code == 200
+
+
+async def test_authorization_and_persistence(tmp_path):
+    db = str(tmp_path / "studio.sqlite")
+    async with running(db, delay_ms=0) as (client, _):
+        token = (await client.post("/sessions")).json()["token"]
+        assert (await client.get("/admin/catalog")).status_code == 401
+        assert (
+            await client.get("/admin/catalog", headers=headers(token))
+        ).status_code == 403
+        assert (
+            await client.get("/admin/stats", headers=headers("retailer-a", "second"))
+        ).status_code == 403
+        assert (
+            await client.delete("/session", headers=headers(token, "second"))
+        ).status_code == 401
+        assert (
+            await select(client, token, tenant="second", garment="second-1")
+        ).status_code == 401
+        assert (await select(client, token, garment="second-1")).status_code == 404
+        assert (await select(client, "retailer-a")).status_code == 401
+        change = {"enabled": False}
+        assert (
+            await client.patch(
+                "/admin/catalog/second-1", headers=headers("retailer-a"), json=change
+            )
+        ).status_code == 404
+        assert (
+            await client.patch(
+                "/admin/catalog/default-1",
+                headers=headers("retailer-a", "second"),
+                json=change,
+            )
+        ).status_code == 403
+        assert (
+            await client.patch(
+                "/admin/catalog/default-1", headers=headers("retailer-a"), json=change
+            )
+        ).status_code == 200
+        assert (await select(client, token)).status_code == 404
+    async with running(db) as (client, _studio):
+        assert len((await client.get("/catalog")).json()) == 7
+        assert (
+            len((await client.get("/catalog", headers={"X-Store": "second"})).json())
+            == 8
+        )
+        assert (
+            await client.get("/admin/catalog", headers=headers("retailer-a"))
+        ).json()[0]["enabled"] is False
+        assert (await select(client, token)).status_code == 401
+
+
+async def wait_for_revision(studio, token, revision):
+    async with asyncio.timeout(1):
+        while studio.sessions[token].revision != revision:
+            await asyncio.sleep(0.001)
+
+
+async def test_switch_and_cancel_interrupt_work():
+    async with running(delay_ms=10000, timeout_ms=12000) as (client, studio):
+        token = (await client.post("/sessions")).json()["token"]
+        first = asyncio.create_task(select(client, token))
+        await wait_for_revision(studio, token, 1)
+        second = asyncio.create_task(select(client, token, 2, "default-2"))
+        await wait_for_revision(studio, token, 2)
+        assert (await asyncio.wait_for(first, 1)).status_code == 409
+        assert studio.sessions[token].phase == Phase.RENDERING
+        await client.delete("/session", headers=headers(token))
+        assert (await asyncio.wait_for(second, 1)).status_code == 401
+        assert studio.completed["default"] == 0
+
+
+async def test_autonomous_expiry_without_browser():
+    async with running(ttl=1, delay_ms=10000) as (client, studio):
+        token = (await client.post("/sessions")).json()["token"]
+        abandoned = (await client.post("/sessions")).json()["token"]
+        response = await asyncio.wait_for(select(client, token), 2.9)
+        assert response.status_code == 401
+        async with asyncio.timeout(1.5):
+            while abandoned in studio.sessions:
+                await asyncio.sleep(0.025)
+        assert not studio.sessions
+
+
+@pytest.mark.parametrize(
+    "params,expected",
+    [({"fail": True, "delay_ms": 1}, 502), ({"delay_ms": 100, "timeout_ms": 1}, 504)],
+)
+async def test_simulator_error(params, expected):
+    async with running(**params) as (client, studio):
+        token = (await client.post("/sessions")).json()["token"]
+        assert (await select(client, token)).status_code == expected
+        assert studio.sessions[token].phase == Phase.READY
+        assert studio.completed["default"] == 0
+        assert (await select(client, token, 2)).status_code == expected
+
+
+async def test_strict_validation_without_reflecting_input():
+    async with running() as (client, _):
+        token = (await client.post("/sessions")).json()["token"]
+        response = await client.post(
+            "/select",
+            headers=headers(token),
+            json={"garment_id": "default-1", "revision": 1, "media": "private"},
+        )
+        assert response.status_code == 422
+        assert "private" not in response.text
+        assert token not in response.text
+        assert (await select(client, token, 0)).status_code == 422
+        assert (await select(client, token, True)).status_code == 422
