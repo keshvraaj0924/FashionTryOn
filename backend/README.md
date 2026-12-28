@@ -14,7 +14,7 @@ Use PowerShell 7 for `-MaskInput`. Pick a long, random URL-safe value. Omit the 
 
 ## Contract
 
-All routes use `/api/v1`. The default storefront is public. Setting a distinct `SECOND_ADMIN_TOKEN` also provisions a test storefront selected by the `X-Store: second` request header. The store header chooses the public storefront. Every privileged request also requires an appropriate `Authorization: Bearer <token>` for that storefront. Images are shared public fixtures even if a retailer hides them.
+All routes use `/api/v1`. The default storefront is public. Setting a distinct `SECOND_ADMIN_TOKEN` also provisions a test storefront selected by the `X-Store: second` request header. The store header chooses the public storefront. Every privileged request also requires an appropriate `Authorization: Bearer <token>` for that storefront. The eight initial images are shared public fixtures. Uploaded photos travel with their catalog record.
 
 | Route | Authentication and behavior |
 | --- | --- |
@@ -24,6 +24,9 @@ All routes use `/api/v1`. The default storefront is public. Setting a distinct `
 | DELETE /session | Shopper. Ends the session and interrupts pending work. Returns 204 |
 | GET /admin/catalog | Retailer. Includes hidden garments |
 | PATCH /admin/catalog/{id} | Retailer. Send `{"enabled":false}` to hide an item |
+| POST /admin/catalog, PUT or DELETE /admin/catalog/{id} | Retailer. Create, replace or delete local garments |
+| POST /admin/draft | Retailer. Optional NVIDIA copy draft |
+| GET /shop, POST /checkout | Default storefront. Connection flag and Shopify cart creation |
 | GET /admin/stats | Retailer. Counts of active sessions and successful simulated selections |
 
 Send a strictly higher, positive integer revision for each selection, including retries. Higher accepted revisions interrupt pending work. A rejected garment does not consume a revision. Client code must discard stale responses already in transit. Each session moves from ready to rendering and back until ended or expired. A one-second sweep handles abandoned sessions. Requests also check the deadline before returning a result.
@@ -38,7 +41,7 @@ Failures use a JSON `detail` string. A 401 requires a valid token or fresh sessi
 | SIM_TIMEOUT_MS | 3000 | Set below or equal to delay for 504 |
 | SIM_FAIL | 0 | Set 1 for 502 after simulated delay |
 
-This service accepts selection metadata only. No camera stream or output image is required. A real photo worker would need job submission, status, cancellation and deletion. A live worker would need a separate stream, session affinity, revision updates and teardown. Neither path is implemented. The local retailer token is a development role boundary. Public deployment needs staff identity, rate limits, protected storage, shared session coordination and a reviewed processing boundary.
+Shopper selection accepts metadata only. Retailer CRUD accepts garment images. No camera stream or output image is required. A real photo worker would need job submission, status, cancellation and deletion. A live worker would need a separate stream, session affinity, revision updates and teardown. Neither path is implemented. The local retailer token is a development role boundary. Public deployment needs staff identity, rate limits, protected storage, shared session coordination and a reviewed processing boundary.
 
 ## Verification
 

@@ -1,6 +1,6 @@
 # FashionTryon
 
-Laptop simulator for a fashion retailer. Open the studio, select a garment, start the camera, center your shoulders and confirm the selection. Drag or resize the flat overlay. Select another garment to switch. End session clears the camera, overlay and saved list. The opening portrait and eight garment images are generated fixtures.
+Laptop simulator for a fashion retailer. Open the studio, select a garment, start the camera, center your shoulders and confirm the selection. Drag or resize the flat overlay. Select another garment to switch. End session clears the camera, overlay and saved list. The opening portrait and eight initial garment images are generated fixtures. [Shop](http://localhost:3000/shop) uses Three.js for an interactive front-photo relief. Its curved surface approximates depth. WebGL fallback shows the original photo.
 
 ## Local setup
 
@@ -26,7 +26,7 @@ Visit [studio](http://localhost:3000), [kiosk](http://localhost:3000/kiosk) or [
 
 ## Verification
 
-Stop both services first. In backend run `.\.venv\Scripts\python.exe -m pytest -q` and `.\.venv\Scripts\ruff.exe check .`. In frontend run `npm run schema` after backend contract changes, then `npm run build`, `npx playwright install chromium` and `npm test`. Tests start isolated services on ports 3000 and 8000 with synthetic video and an in-memory catalog. See [API and failure injection](backend/README.md) and [reference investigation](docs/research.md).
+Stop both services first. In backend run `.\.venv\Scripts\python.exe -m pytest -q` and `.\.venv\Scripts\ruff.exe check .`. In frontend run `npm run schema` after backend contract changes, then `npm run build`, `npx playwright install chromium` and `npm test`. Tests start isolated services on ports 3100 and 8000 with synthetic video and an in-memory catalog. See [API and failure injection](backend/README.md) and [reference investigation](docs/research.md).
 
 ## Capability register
 
@@ -35,7 +35,7 @@ Stop both services first. In backend run `.\.venv\Scripts\python.exe -m pytest -
 | Camera and switching | Browser MediaStream, Playwright synthetic stream and denial checks | Physical cameras and mobile Safari unvalidated |
 | Visualization | Simulated wait and client-side movable sticker, browser workflow tests | No pose tracking, AI replacement, depth or fit prediction |
 | Session authorization | FastAPI tenant checks, revocation and expiry tests in backend/test_studio.py | One process, public fixture assets, no production identity provider |
-| Retailer | SQLite visibility, protected stats, browser visibility test | Default tenant UI, static operator token, no uploads or staff accounts |
+| Retailer | SQLite catalog, protected stats, browser lifecycle tests | Product upload, edit and deletion tested. Default tenant UI, local operator token, no staff accounts |
 | Kiosk | Shared portrait layout, 90-second idle cleanup, portrait browser check | No fleet enrollment or device monitoring. Idle timeout needs in-store validation |
 | Performance | Browser Performance measures selection-next-frame, preview-after-grant and simulation-response | These exclude real inference and display scanout. No latency SLA established |
 | Live and photo AI | Planned separate interfaces | Requires model terms review, hardware, privacy evaluation and quality benchmarks |
@@ -46,4 +46,23 @@ The browser owns camera frames. Next proxies metadata requests to loopback FastA
 
 FastAPI owns catalog policy and time-limited grants. A server sweep handles lost clients. Keep one process until coordination and leases are shared. Move durable catalog records to tenant-scoped PostgreSQL and use centralized quotas and cancellation when adding workers. Keep photo submit/status/cancel independent of live open/update/close. A future live worker should pin a stream to one worker and discard obsolete frames under load.
 
-Evaluate Rust first for measured frame conversion or media transport bottlenecks. Compare a native worker with the existing platform codec path on identical consented sequences. Record capture, copy, conversion, queue, inference, encoding and display timestamps, p50/p95, memory, dropped frames and concurrent streams. Include boundary copies. Adopt Rust only with a repeatable end-to-end gain. The current simulator sleeps deliberately and provides no evidence for that decision.
+Rust WebAssembly now measures brightness and motion in-browser. See [local benchmarks](docs/performance.md). Evaluate native Rust for measured frame conversion or media transport bottlenecks. Compare a native worker with the existing platform codec path on identical consented sequences. Record capture, copy, conversion, queue, inference, encoding and display timestamps, p50/p95, memory, dropped frames and concurrent streams. Include boundary copies. Keep additional native services contingent on a repeatable end-to-end gain.
+
+## Local commerce setup
+
+The retailer workspace manages the local catalog. Choose New garment, upload a product photo, enter price and name and save. Use Edit to change data or confirm permanent local deletion. Hide temporarily with Visible. Avoid sensitive images. Photos are re-encoded to WebP by the browser and embedded in SQLite catalog records for this small demo. Add asset storage, server-side decoding limits and pagination before scaling. The bag stores IDs and quantities per browser tab. Prices are sample USD values in cents. A catalog update takes effect on shopper reload. There is no customer contact database or remote Shopify Admin synchronization.
+
+Set optional variables in the backend PowerShell terminal **before** starting Uvicorn. Never commit credentials. Use only accounts and products authorized for testing.
+
+```powershell
+# Reuse the locally generated development token on this laptop if present
+if (Test-Path .env.admin) { $env:ADMIN_TOKEN = (Get-Content .env.admin -Raw).Trim() }
+$env:SIM_DELAY_MS = '40'
+$env:SHOPIFY_DOMAIN = 'your-store.myshopify.com'
+$env:SHOPIFY_STOREFRONT_TOKEN = Read-Host -MaskInput 'Storefront access token'
+$env:NVIDIA_API_KEY = Read-Host -MaskInput 'NVIDIA prototype API key'
+```
+
+* Shopify uses [Storefront cartCreate](https://shopify.dev/docs/api/storefront/2026-07/mutations/cartCreate). Enter an existing numeric Shopify variant ID per garment in the editor. Verify the variant and local price before offering checkout. The Shopify checkout controls final prices and availability. Unsupported or unmapped items keep checkout disabled. No order is placed by the app.
+* Optional [NVIDIA NIM](https://developer.nvidia.com/nim) sends product name and category after explicit retailer confirmation. Review drafts before saving. NVIDIA_MODEL defaults to meta/llama-3.3-70b-instruct. Check account access and cost limits before enabling. No camera media is sent. Keep provider variables unset for offline operation.
+* Both integrations have mocked backend tests. Live credentials and vendor testing are pending.

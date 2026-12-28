@@ -95,7 +95,7 @@ export default function Studio() {
     window.addEventListener("pagehide", leave);
     return () => {
       window.removeEventListener("pagehide", leave);
-      leave();
+      end("");
     };
   }, []);
   useEffect(() => {
@@ -120,6 +120,7 @@ export default function Studio() {
   useEffect(() => {
     const mm = gsap.matchMedia();
     mm.add("(prefers-reduced-motion: no-preference)", () => {
+      if (!document.querySelector(".tile")) return;
       gsap.from(".tile", {
         y: 10,
         opacity: 0,
