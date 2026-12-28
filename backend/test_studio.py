@@ -183,3 +183,66 @@ async def test_strict_validation_without_reflecting_input():
         assert token not in response.text
         assert (await select(client, token, 0)).status_code == 422
         assert (await select(client, token, True)).status_code == 422
+
+
+async def test_product_lifecycle_and_adapters(monkeypatch, tmp_path):
+    import commerce
+
+    db = str(tmp_path / "products.sqlite")
+    auth = headers("retailer-a")
+    async with running(db) as (client, _):
+        data = {
+            "name": "Evening dress",
+            "price": 5600,
+            "category": "Dresses",
+            "image": "/1.webp",
+            "variant": "112233",
+        }
+        response = await client.post("/admin/catalog", headers=auth, json=data)
+        gid = response.json()["id"]
+        path = "/admin/catalog/" + gid
+        assert (
+            await client.delete(path, headers=headers("retailer-b", "second"))
+        ).status_code == 404
+        assert (
+            await client.put(path, headers=auth, json={**data, "name": "Rose dress"})
+        ).json()["name"] == "Rose dress"
+        monkeypatch.setenv("SHOPIFY_DOMAIN", "example.myshopify.com")
+        monkeypatch.setenv("SHOPIFY_STOREFRONT_TOKEN", "test")
+        monkeypatch.setenv("NVIDIA_API_KEY", "test")
+
+        async def mock(url, headers, payload):
+            if "nvidia" in url:
+                assert "image" not in str(payload)
+                return {"choices": [{"message": {"content": "A new look."}}]}
+            assert payload["variables"]["lines"] == [
+                {"merchandiseId": "gid://shopify/ProductVariant/112233", "quantity": 2}
+            ]
+            return {
+                "data": {
+                    "cartCreate": {
+                        "userErrors": [],
+                        "cart": {
+                            "totalQuantity": 2,
+                            "checkoutUrl": "https://example.myshopify.com/checkout",
+                        },
+                    }
+                }
+            }
+
+        monkeypatch.setattr(commerce, "send", mock)
+        assert (
+            await client.post(
+                "/admin/draft",
+                headers=auth,
+                json={"name": "Rose", "category": "Dresses"},
+            )
+        ).json() == {"description": "A new look."}
+        bag = {"lines": [{"id": gid, "quantity": 2}]}
+        assert (await client.post("/checkout", json=bag)).status_code == 200
+    async with running(db) as (client, _):
+        assert (await client.get("/catalog")).json()[-1]["name"] == "Rose dress"
+        assert (await client.delete(path, headers=auth)).status_code == 204
+        assert (await client.post("/checkout", json=bag)).status_code == 404
+    async with running(db) as (client, _):
+        assert len((await client.get("/catalog")).json()) == 8

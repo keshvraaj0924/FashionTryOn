@@ -12,12 +12,22 @@ from time import monotonic
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class Garment(BaseModel):
+class Product(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=90)
+    category: str = Field(pattern=r"^(Tops|Jackets|Knitwear|Dresses)$")
+    image: str = Field(
+        max_length=400000,
+        pattern=r"^(/[1-8]\.webp|data:image/webp;base64,[A-Za-z0-9+/]+=*)$",
+    )
+    price: int = Field(ge=1, le=100000000)
+    description: str = Field(default="", max_length=400)
+    variant: str = Field(default="", pattern=r"^[0-9]{0,22}$")
+    enabled: bool = True
+
+
+class Garment(Product):
     id: str
-    name: str
-    category: str
-    image: str
-    enabled: bool
 
 
 class Selection(BaseModel):
@@ -114,6 +124,36 @@ class Studio:
         self.db.execute("""CREATE TABLE IF NOT EXISTS visibility(
             tenant TEXT NOT NULL, garment TEXT NOT NULL, enabled INTEGER NOT NULL,
             PRIMARY KEY(tenant, garment))""")
+        with self.db:
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS products(tenant TEXT, id TEXT, data TEXT, PRIMARY KEY(tenant,id))"
+            )
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS seeded(tenant TEXT PRIMARY KEY)"
+            )
+            for tenant in self.admins:
+                if self.db.execute(
+                    "INSERT OR IGNORE INTO seeded VALUES(?)", (tenant,)
+                ).rowcount:
+                    flags = dict(
+                        self.db.execute(
+                            "SELECT garment,enabled FROM visibility WHERE tenant=?",
+                            (tenant,),
+                        )
+                    )
+                    for i, (name, category) in enumerate(FIXTURES, 1):
+                        gid = f"{tenant}-{i}"
+                        product = Product(
+                            name=name,
+                            category=category,
+                            image=f"/{i}.webp",
+                            price=[129, 32, 98, 69, 179, 72, 58, 29][i - 1] * 100,
+                            enabled=bool(flags.get(gid, 1)),
+                        )
+                        self.db.execute(
+                            "INSERT INTO products VALUES(?,?,?)",
+                            (tenant, gid, product.model_dump_json()),
+                        )
         self.sessions: dict[str, Session] = {}
         self.completed: Counter[str] = Counter()
 
@@ -127,38 +167,47 @@ class Studio:
     def catalog(self, tenant: str, include_hidden: bool = False) -> list[Garment]:
         if tenant not in self.admins:
             raise StudioError(404, "Unknown storefront")
-        flags = dict(
-            self.db.execute(
-                "SELECT garment,enabled FROM visibility WHERE tenant=?", (tenant,)
+        items = [
+            Garment(id=gid, **Product.model_validate_json(raw).model_dump())
+            for gid, raw in self.db.execute(
+                "SELECT id,data FROM products WHERE tenant=? ORDER BY rowid", (tenant,)
             )
-        )
-        return [
-            Garment(
-                id=f"{tenant}-{i}",
-                name=name,
-                category=category,
-                image=f"/{i}.webp",
-                enabled=bool(flags.get(f"{tenant}-{i}", 1)),
-            )
-            for i, (name, category) in enumerate(FIXTURES, 1)
-            if include_hidden or flags.get(f"{tenant}-{i}", 1)
         ]
+        return [item for item in items if include_hidden or item.enabled]
 
     def garment(self, tenant: str, gid: str, include_hidden: bool = False) -> Garment:
-        for entry in self.catalog(tenant, include_hidden):
-            if entry.id == gid:
-                return entry
+        row = self.db.execute(
+            "SELECT data FROM products WHERE tenant=? AND id=?", (tenant, gid)
+        ).fetchone()
+        if row:
+            item = Garment(id=gid, **Product.model_validate_json(row[0]).model_dump())
+            if include_hidden or item.enabled:
+                return item
         raise StudioError(404, "Garment unavailable")
+
+    def save(self, tenant: str, product: Product, gid: str | None = None) -> Garment:
+        if gid:
+            self.garment(tenant, gid, True)
+        else:
+            gid = tenant + "-" + secrets.token_hex(10)
+        with self.db:
+            self.db.execute(
+                "INSERT INTO products VALUES(?,?,?) ON CONFLICT(tenant,id) DO UPDATE SET data=excluded.data",
+                (tenant, gid, product.model_dump_json()),
+            )
+        return self.garment(tenant, gid, True)
+
+    def remove(self, tenant: str, gid: str):
+        self.garment(tenant, gid, True)
+        with self.db:
+            self.db.execute(
+                "DELETE FROM products WHERE tenant=? AND id=?", (tenant, gid)
+            )
 
     def update(self, tenant: str, gid: str, enabled: bool) -> Garment:
         item = self.garment(tenant, gid, True)
-        with self.db:
-            self.db.execute(
-                "INSERT OR REPLACE INTO visibility VALUES(?,?,?)",
-                (tenant, gid, enabled),
-            )
         item.enabled = enabled
-        return item
+        return self.save(tenant, Product(**item.model_dump(exclude={"id"})), gid)
 
     def sweep(self):
         now = monotonic()

@@ -11,8 +11,10 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
+import commerce
 from studio import (
     Garment,
+    Product,
     Selection,
     SessionGrant,
     Settings,
@@ -77,7 +79,7 @@ def create_app(cfg: Settings) -> FastAPI:
     api.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-        allow_methods=["GET", "POST", "DELETE", "PATCH"],
+        allow_methods=["GET", "POST", "DELETE", "PATCH", "PUT"],
         allow_headers=["Authorization", "Content-Type", "X-Store"],
     )
 
@@ -131,6 +133,37 @@ def create_app(cfg: Settings) -> FastAPI:
     @api.get("/api/v1/admin/stats")
     async def stats(tenant: str = Depends(retailer)) -> Stats:
         return api.state.studio.stats(tenant)
+
+    @api.post("/api/v1/admin/catalog")
+    async def add(item: Product, tenant: str = Depends(retailer)) -> Garment:
+        return api.state.studio.save(tenant, item)
+
+    @api.put("/api/v1/admin/catalog/{id}")
+    async def edit(id: str, item: Product, tenant: str = Depends(retailer)) -> Garment:
+        return api.state.studio.save(tenant, item, id)
+
+    @api.delete("/api/v1/admin/catalog/{id}", status_code=204)
+    async def remove(id: str, tenant: str = Depends(retailer)):
+        api.state.studio.remove(tenant, id)
+
+    @api.post("/api/v1/admin/draft")
+    async def draft(
+        info: commerce.CopyInput, tenant: str = Depends(retailer)
+    ) -> dict[str, str]:
+        return await commerce.draft(info)
+
+    @api.get("/api/v1/shop")
+    async def shop() -> dict[str, bool]:
+        return {"connected": commerce.connected()}
+
+    @api.post("/api/v1/checkout")
+    async def checkout(bag: commerce.Basket) -> dict[str, str]:
+        return await commerce.checkout(
+            [
+                (api.state.studio.garment("default", line.id), line.quantity)
+                for line in bag.lines
+            ]
+        )
 
     return api
 
