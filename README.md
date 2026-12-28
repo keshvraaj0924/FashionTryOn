@@ -66,3 +66,17 @@ $env:NVIDIA_API_KEY = Read-Host -MaskInput 'NVIDIA prototype API key'
 * Shopify uses [Storefront cartCreate](https://shopify.dev/docs/api/storefront/2026-07/mutations/cartCreate). Enter an existing numeric Shopify variant ID per garment in the editor. Verify the variant and local price before offering checkout. The Shopify checkout controls final prices and availability. Unsupported or unmapped items keep checkout disabled. No order is placed by the app.
 * Optional [NVIDIA NIM](https://developer.nvidia.com/nim) sends product name and category after explicit retailer confirmation. Review drafts before saving. NVIDIA_MODEL defaults to meta/llama-3.3-70b-instruct. Check account access and cost limits before enabling. No camera media is sent. Keep provider variables unset for offline operation.
 * Both integrations have mocked backend tests. Live credentials and vendor testing are pending.
+
+## Demo security and credentials
+
+For a Windows developer account run the following from the repository root. The script prompts locally and protects the key using Windows DPAPI. Use a newly issued key and revoke any previously shared key in the provider console.
+
+```powershell
+.\backend\configure-nvidia.ps1
+```
+
+The backend reads the encrypted file on the next authenticated draft request under the same Windows account. An explicit NVIDIA_API_KEY environment variable takes priority. Keep backend/.env.admin private as well. That local demo token remains a plaintext file. Use managed identity and secret storage before deployment.
+
+The demo caps draft calls at 12 per minute, checkout calls at 30 per minute and failed retailer logins at 10 per tenant per minute. Limits are process-local and shared across users. The API bounds product write bodies at 420,000 bytes and other writes at 16 KiB. The outbound pool has a six-second request deadline. If Shopify returns a custom checkout domain, set SHOPIFY_CHECKOUT_HOST to its exact trusted hostname without a scheme or path.
+
+The logo assets in frontend/public are logo.svg for light backgrounds, logo-dark.svg for dark backgrounds and mark.svg for the icon. Transparent PNGs are supplied for presentations. The wordmark uses Manrope lettering.

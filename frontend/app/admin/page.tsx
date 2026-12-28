@@ -1,7 +1,7 @@
 "use client";
 import Editor from "./editor";
 import { useState } from "react";
-import { request, type Stats, type Garment } from "../api";
+import { actionError, request, type Stats, type Garment } from "../api";
 export default function Admin() {
   const [editing, edit] = useState<Garment | null | undefined>();
   const [token, key] = useState(""),
@@ -23,15 +23,17 @@ export default function Admin() {
       ]);
       setRows(items);
       setStats(data);
-    } catch {
-      say("Unable to access catalog. Check the retailer token and service.");
+    } catch (e) {
+      say(actionError(e, "catalog"));
     } finally {
       wait(false);
     }
   }
   return (
     <main className="admin">
-      <a href="/">← Back to studio</a>
+      <a href="/" title="Back to studio">
+        <img className="wordmark" src="/logo.svg" alt="FashionTryon" />
+      </a>
       <h1>Retailer workspace</h1>
       <section>
         {stats && editing !== undefined ? (

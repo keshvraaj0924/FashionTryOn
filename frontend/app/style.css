@@ -589,3 +589,18 @@ em svg {
 .top .circle {
   flex-shrink: 0;
 }
+.wordmark {
+  display: block;
+  width: 184px;
+  height: auto;
+}
+@media (max-width: 840px) {
+  .wordmark {
+    width: min(40vw, 148px);
+  }
+}
+@media (max-width: 370px) {
+  .brand .wordmark {
+    width: 116px;
+  }
+}

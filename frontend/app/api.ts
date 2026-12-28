@@ -34,3 +34,33 @@ export function errorText(code: unknown) {
   if (code === 502) return "Simulation failed.";
   return "Studio unavailable.";
 }
+export function actionError(
+  code: unknown,
+  action: "draft" | "save" | "checkout" | "catalog",
+) {
+  if (code === 429) return "Too many requests. Wait a minute and try again.";
+  if (
+    code === 504 ||
+    (code instanceof DOMException && code.name === "TimeoutError")
+  )
+    return "The request took too long. Please try again.";
+  if (code === 401 || code === 403)
+    return "Retailer access denied. Sign in with a valid retailer token.";
+  if (code === 413)
+    return "That upload is too large. Choose a smaller product photo.";
+  if (code === 422)
+    return "Check the product name, price, photo and variant ID.";
+  if (action === "draft")
+    return code === 503
+      ? "NVIDIA access is unavailable. Ask the store owner to check the key or write a description manually."
+      : "We couldn’t draft a description. Try again or enter your own.";
+  if (action === "checkout")
+    return code === 404 || code === 409
+      ? "An item is unavailable. Refresh the shop and review your bag."
+      : "Checkout is temporarily unavailable. Your bag is saved in this tab.";
+  if (code === 404)
+    return "This item is no longer available. Refresh the catalog.";
+  if (action === "save")
+    return "We couldn’t confirm your changes. Refresh the catalog before trying again.";
+  return "We couldn’t load the catalog. Check your connection and try again.";
+}

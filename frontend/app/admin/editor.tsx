@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { request, type Garment } from "../api";
+import { actionError, request, type Garment } from "../api";
 const empty = {
   id: "",
   name: "",
@@ -64,10 +64,8 @@ export default function Editor({
         { name: draft.name, category: draft.category },
       );
       set((d) => ({ ...d, description: data.description }));
-    } catch {
-      say(
-        "Draft unavailable. Check NVIDIA_API_KEY or write your own description.",
-      );
+    } catch (e) {
+      say(actionError(e, "draft"));
     } finally {
       wait(false);
     }
@@ -93,8 +91,8 @@ export default function Editor({
         remove ? undefined : data,
       );
       close(true);
-    } catch {
-      say("Could not save. Check the fields and your retailer access.");
+    } catch (e) {
+      say(actionError(e, "save"));
     } finally {
       wait(false);
     }

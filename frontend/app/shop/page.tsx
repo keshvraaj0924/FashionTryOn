@@ -9,7 +9,7 @@ import {
   ScanLine,
   X,
 } from "lucide-react";
-import { request, type Garment } from "../api";
+import { actionError, request, type Garment } from "../api";
 import "./shop.css";
 const Relief = dynamic(() => import("./relief"), { ssr: false });
 const price = (n: number) =>
@@ -62,8 +62,8 @@ export default function Shop() {
         lines: lines.map(({ id }) => ({ id, quantity: bag[id] })),
       });
       location.assign(data.url);
-    } catch {
-      message("Could not start checkout. Check availability and try again.");
+    } catch (e) {
+      message(actionError(e, "checkout"));
       wait(false);
     }
   }
@@ -71,7 +71,8 @@ export default function Shop() {
     <main className="shop">
       <div className="shopbar">
         <a className="brand" href="/shop">
-          FashionTryon<span> / Shop</span>
+          <img className="wordmark" src="/logo.svg" alt="FashionTryon" />
+          <span> / Shop</span>
         </a>
         <a href="/">
           <ScanLine /> Studio

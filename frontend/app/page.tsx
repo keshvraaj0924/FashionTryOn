@@ -231,11 +231,7 @@ export default function Studio() {
       <header>
         <div className="bar">
           <strong className="brand">
-            <svg width="36" height="36" viewBox="0 0 40 40" fill="#7043f5">
-              <path d="M3 35 14 5Q15 2 19 2H39L35 12H21L13 35Z" />
-              <path d="M20 17H33L29 27H16Z" fill="#ad84ff" />
-            </svg>
-            FashionTryon
+            <img className="wordmark" src="/logo.svg" alt="FashionTryon" />{" "}
           </strong>
           <nav>
             {!kiosk && (
